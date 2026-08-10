@@ -27,44 +27,87 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Generate iOS config & run pub get
+      - name: Setup clean iOS scaffold + pub get
         working-directory: music_app
         run: |
-          # 1) 确保 ios platform 已启用
+          set -e
           flutter config --enable-ios
-          # 2) 如果没有 ios/ 目录则 create 一下; 已有就不动 (避免覆盖)
-          if [ ! -d ios ]; then
-            flutter create . --platforms=ios --org com.chenxi --project-name music_app --no-pub
+
+          # ----- 1) 先备份我们自定义的 Info.plist / Assets, 然后强制干净地重新生成 ios 脚手架 -----
+          if [ -f ios/Runner/Info.plist ]; then
+            mkdir -p /tmp/ios_bak
+            cp ios/Runner/Info.plist /tmp/ios_bak/Info.plist 2>/dev/null || true
+            ls -la ios/Runner/Assets.xcassets/AppIcon.appiconset 2>/dev/null | head -5 || true
+            cp -r ios/Runner/Assets.xcassets /tmp/ios_bak/Assets.xcassets 2>/dev/null || true
+            cp -r ios/Runner/Base.lproj /tmp/ios_bak/Base.lproj 2>/dev/null || true
           fi
-          # 3) 先清掉 Generated.xcconfig, 让 flutter pub get / build --config-only 重新生成
-          rm -f ios/Flutter/Generated.xcconfig ios/Flutter/flutter_export_environment.sh
-          # 4) pub get + precache
-          flutter pub get
+          rm -rf ios Podfile.lock .dart_tool
+          flutter create . \
+            --platforms=ios \
+            --org com.chenxi \
+            --project-name music_app \
+            --no-pub \
+            --overwrite
+          # 还原我们的 Info.plist (后台音频 / ATS / 权限)
+          if [ -f /tmp/ios_bak/Info.plist ]; then
+            cp /tmp/ios_bak/Info.plist ios/Runner/Info.plist
+            echo "已还原自定义 Info.plist"
+          fi
+          if [ -d /tmp/ios_bak/Assets.xcassets ]; then
+            rm -rf ios/Runner/Assets.xcassets
+            cp -r /tmp/ios_bak/Assets.xcassets ios/Runner/Assets.xcassets
+          fi
+
+          # ----- 2) pub get: 会生成 Podfile + ios/Flutter/Generated.xcconfig + flutter_export_environment.sh -----
+          flutter pub get -v 2>&1 | tail -20
+
+          # ----- 3) precache Flutter iOS artifacts (Flutter.xcframework 等) -----
           flutter precache --ios
-          # 5) 关键: --config-only 只生成配置, 不会触发签名校验, 但会生成 Generated.xcconfig 与必要的 Flutter framework
-          flutter build ios --release --config-only --no-tree-shake-icons || true
-          # 确认 Generated.xcconfig 已经有 FLUTTER_ROOT
-          if grep -q "^FLUTTER_ROOT" ios/Flutter/Generated.xcconfig 2>/dev/null; then
-            echo "Generated.xcconfig 含 FLUTTER_ROOT ✓"
-            grep "^FLUTTER_ROOT" ios/Flutter/Generated.xcconfig
-          else
-            echo "Generated.xcconfig 缺少 FLUTTER_ROOT, 手动补充"
-            cat > ios/Flutter/Generated.xcconfig <<EOF
-FLUTTER_ROOT=$FLUTTER_ROOT
-FLUTTER_BUILD_DIR=build
-SYMROOT=\${SOURCE_ROOT}/../build/ios
-EOF
-            grep "FLUTTER_ROOT" ios/Flutter/Generated.xcconfig
+          echo "Flutter bin cache artifacts:"
+          ls "$FLUTTER_ROOT/bin/cache/artifacts/engine" 2>/dev/null | head -10 || true
+
+          # ----- 4) 确保 Generated.xcconfig 有 FLUTTER_ROOT -----
+          GEN=ios/Flutter/Generated.xcconfig
+          echo "=== Generated.xcconfig before ==="
+          cat "$GEN" 2>/dev/null || echo "(missing)"
+          if ! grep -q "^FLUTTER_ROOT=" "$GEN" 2>/dev/null; then
+            {
+              echo ""
+              echo "FLUTTER_ROOT=$FLUTTER_ROOT"
+              echo "FLUTTER_BUILD_DIR=build"
+              echo "SYMROOT=\${SOURCE_ROOT}/../build/ios"
+            } >> "$GEN"
+            echo "=== Generated.xcconfig after patch ==="
+            cat "$GEN"
           fi
+
+          # ----- 5) Podfile 检查并生成 -----
+          if [ ! -f ios/Podfile ]; then
+            echo "ios/Podfile 不存在! 用 flutter pub get --enforce-lockfile 重试"
+            flutter pub get
+          fi
+          echo "ios/Podfile 内容头部:"
+          head -30 ios/Podfile 2>/dev/null || echo "(missing)"
+
+          # 列出 ios 目录
+          echo "ios/ contents:"
+          ls -la ios/
+          echo "ios/Flutter/ contents:"
+          ls -la ios/Flutter/
 
       - name: Pod install (CocoaPods 解析 iOS 插件依赖)
         working-directory: music_app/ios
         run: |
           gem install cocoapods --no-document 2>/dev/null || true
-          rm -f Podfile.lock
-          pod install --repo-update || pod install
+          rm -f Podfile.lock Manifest.lock
+          pod deintegrate 2>/dev/null || true
+          pod install --repo-update || pod install --verbose || pod install
           echo "Pods 目录:"
-          ls Pods/ 2>/dev/null | head -20 || true
+          ls Pods/ 2>/dev/null | head -30 || true
+          if [ ! -d Pods ]; then
+            echo "ERROR: Pods/ 不存在, pod install 失败"
+            exit 1
+          fi
 
       - name: Strip all signing settings from pbxproj & xcscheme
         working-directory: music_app
