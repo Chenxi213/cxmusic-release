@@ -13,7 +13,6 @@ class SongTile extends StatefulWidget {
   final VoidCallback onPlay;
   final VoidCallback onFavorite;
   final VoidCallback onDownload;
-  final VoidCallback? onOpenPlaylistPicker;
 
   const SongTile({
     super.key,
@@ -23,7 +22,6 @@ class SongTile extends StatefulWidget {
     required this.onPlay,
     required this.onFavorite,
     required this.onDownload,
-    this.onOpenPlaylistPicker,
   });
 
   @override
@@ -62,7 +60,6 @@ class _SongTileState extends State<SongTile> {
         widget.onPlay();
         break;
       case SongAction.favorite:
-        widget.onOpenPlaylistPicker?.call();
         widget.onFavorite();
         break;
       case SongAction.download:
@@ -76,7 +73,7 @@ class _SongTileState extends State<SongTile> {
     return Semantics(
       label: '第 ${widget.index + 1} 首，共 ${widget.total} 首，${widget.song.accessibilityLabel}。'
           '当前操作：$_actionLabel，单指上下滑动切换操作，双击执行。',
-      onTap: () => A11y.announce('当前操作 $_actionLabel'),
+      onTap: _execute,
       onIncrease: () => _move(1),
       onDecrease: () => _move(-1),
       child: ListTile(

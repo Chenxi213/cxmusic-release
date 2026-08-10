@@ -1,35 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/semantics.dart';
 
 /// VoiceOver / TalkBack 无障碍辅助工具
 class A11y {
   /// 让 VoiceOver 朗读一段提示
   static void announce(String message) {
-    SystemChannels.accessibility.sendEvent(<String, dynamic>{
-      'type': 'announce',
-      'data': <String, dynamic>{
-        'androidAlert': true,
-        'iosVoiceOver': true,
-      },
-    });
-    // 兜底：SemanticsService 也会触发
     SemanticsService.announce(message, TextDirection.ltr);
-  }
-
-  /// 无障碍提示：单指上下滑动（用于自定义 Action 提示）
-  static const String actionAdjust = 'adjust';
-
-  /// 给 Wrap/Column 的子项加序号，VoiceOver 会读 "第X项 共Y项"
-  static Widget indexLabel({
-    required int index,
-    required int total,
-    required Widget child,
-  }) {
-    return Semantics(
-      sortKey: OrdinalSortKey(index.toDouble()),
-      onTapHint: '双击激活',
-      child: child,
-    );
   }
 }
 

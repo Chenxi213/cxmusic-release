@@ -118,6 +118,18 @@ class MusicSourceService {
       lastRefresh: DateTime.now(),
     );
 
+    // 按 url 去重：已存在则更新，避免重复累积
+    final existIdx = _sources.indexWhere((s) => s.url == url);
+    if (existIdx != -1) {
+      _sources[existIdx] = source.copyWith(
+        id: _sources[existIdx].id,
+        isDefault: _sources[existIdx].isDefault,
+      );
+      if (_defaultSource == null || !_defaultSource!.available) {
+        _defaultSource = _sources[existIdx];
+      }
+      return _sources[existIdx];
+    }
     _sources.add(source);
     if (_defaultSource == null || !_defaultSource!.available) {
       _defaultSource = source;
@@ -130,19 +142,10 @@ class MusicSourceService {
     if (_defaultSource?.id == id) {
       _defaultSource = _sources.firstWhere(
         (s) => s.enabled && s.available,
-        orElse: () => _sources.isNotEmpty ? _sources.first : _empty,
+        orElse: () => _sources.isNotEmpty ? _sources.first : _defaultSource!,
       );
-      if (_defaultSource!.id == _empty.id) _defaultSource = null;
     }
   }
-
-  static final MusicSource _empty = MusicSource(
-    id: '__empty__',
-    name: '',
-    version: '',
-    url: '',
-    sourceScript: '',
-  );
 
   Future<void> toggleEnabled(String id) async {
     final idx = _sources.indexWhere((s) => s.id == id);
@@ -177,7 +180,7 @@ class MusicSourceService {
     } catch (_) {}
     _sources[idx] = s.copyWith(
       available: ok,
-      enabled: s.enabled && ok ? true : ok,
+      enabled: s.enabled && ok,
       lastRefresh: DateTime.now(),
     );
   }
@@ -291,7 +294,7 @@ class MusicSourceService {
     String? token,
     String? clipboard,
   }) async {
-    final src = enabledSources.firstOrNull;
+    final src = enabledSources.isEmpty ? null : enabledSources.first;
     String raw = '';
     if (url != null) {
       try {
@@ -498,7 +501,8 @@ class MusicSourceService {
         return s;
       }
     }
-    return enabledSources.firstOrNull ?? _defaultSource;
+    return (enabledSources.isEmpty ? null : enabledSources.first) ??
+        _defaultSource;
   }
 
   String _appendParams(String base, Map<String, String> add) {

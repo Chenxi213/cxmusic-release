@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/music_source_service.dart';
+import '../services/player_service.dart';
 import '../services/settings_service.dart';
 import '../utils/a11y.dart';
 import '../utils/constants.dart';
@@ -8,12 +9,14 @@ import '../utils/constants.dart';
 class SettingsPage extends StatelessWidget {
   final MusicSourceService sourceService;
   final SettingsService settings;
+  final PlayerService player;
   final VoidCallback onSettingsChanged;
 
   const SettingsPage({
     super.key,
     required this.sourceService,
     required this.settings,
+    required this.player,
     required this.onSettingsChanged,
   });
 
@@ -110,6 +113,11 @@ class SettingsPage extends StatelessWidget {
                 selected: m == settings.sleepMinutes,
                 onTap: () {
                   settings.setSleepTimer(m);
+                  if (m > 0) {
+                    player.startSleepTimer(m);
+                  } else {
+                    player.cancelSleepTimer();
+                  }
                   Navigator.pop(c);
                   onSettingsChanged();
                   A11y.announce(m == 0
@@ -219,7 +227,6 @@ class SettingsPage extends StatelessWidget {
 // =====================================================================
 // 音源管理页
 // =====================================================================
-enum _SourceAction { toggle, refresh, setDefault, remove }
 
 class SourceManagementPage extends StatefulWidget {
   final MusicSourceService sourceService;
@@ -528,11 +535,12 @@ class _SourceTileState extends State<_SourceTile> {
       case 1:
         A11y.announce('正在刷新${s.name}');
         await widget.sourceService.refresh(s.id);
-        A11y.announce('刷新完成，状态：${s.statusLabel}');
+        final updated = widget.sourceService.allSources
+            .firstWhere((e) => e.id == s.id, orElse: () => s);
+        A11y.announce('刷新完成，状态：${updated.statusLabel}');
         break;
       case 2:
         if (s.isDefault) {
-          // 是默认 = 删除确认
           _confirmDelete();
         } else {
           await widget.sourceService.setDefault(s.id);

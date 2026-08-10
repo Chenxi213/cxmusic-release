@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
 import '../models/models.dart';
 import '../services/player_service.dart';
 import '../services/playlist_service.dart';
@@ -21,195 +22,202 @@ class PlayerPage extends StatefulWidget {
 class _PlayerPageState extends State<PlayerPage> {
   @override
   Widget build(BuildContext context) {
-    final song = widget.player.current;
-    if (song == null) {
-      return Scaffold(
-        body: SafeArea(
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('暂未播放', style: TextStyle(color: Colors.white54)),
-                const SizedBox(height: 16),
-                Semantics(
-                  button: true,
-                  label: '返回按钮，双击返回搜索列表',
-                  child: ElevatedButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('返回'),
-                  ),
+    return Scaffold(
+      body: SafeArea(
+        child: StreamBuilder<Song?>(
+          stream: widget.player.currentStream,
+          initialData: widget.player.current,
+          builder: (context, snap) {
+            final song = snap.data;
+            if (song == null) {
+              return _buildEmpty(context);
+            }
+            return _buildContent(context, song);
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmpty(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('暂未播放', style: TextStyle(color: Colors.white54)),
+          const SizedBox(height: 16),
+          Semantics(
+            button: true,
+            label: '返回按钮，双击返回搜索列表',
+            child: ElevatedButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('返回'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, Song song) {
+    return Column(
+      children: [
+        // 顶栏：返回
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          child: Row(
+            children: [
+              Semantics(
+                button: true,
+                label: '返回，双击返回搜索列表',
+                child: IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.arrow_back, color: Colors.white),
+                  iconSize: 28,
+                ),
+              ),
+              const Spacer(),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        // 封面
+        Semantics(
+          label: '歌曲封面图，${song.title}',
+          image: true,
+          child: Container(
+            width: 240,
+            height: 240,
+            decoration: BoxDecoration(
+              color: Colors.grey[800],
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.5),
+                  blurRadius: 30,
+                  offset: const Offset(0, 10),
                 ),
               ],
             ),
+            clipBehavior: Clip.antiAlias,
+            child: song.cover.isNotEmpty
+                ? Image.network(
+                    song.cover,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Center(
+                      child: Icon(Icons.album,
+                          size: 96, color: Colors.white24),
+                    ),
+                  )
+                : const Center(
+                    child:
+                        Icon(Icons.album, size: 96, color: Colors.white24),
+                  ),
           ),
         ),
-      );
-    }
-
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            // 顶栏：返回
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              child: Row(
-                children: [
-                  Semantics(
-                    button: true,
-                    label: '返回，双击返回搜索列表',
-                    child: IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.arrow_back, color: Colors.white),
-                      iconSize: 28,
-                    ),
-                  ),
-                  const Spacer(),
-                  Semantics(
-                    label: '播放页，当前播放${song.title}',
-                    child: const SizedBox.shrink(),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            // 封面
-            Semantics(
-              label: '歌曲封面图，${song.title}',
-              image: true,
-              child: Container(
-                width: 240,
-                height: 240,
-                decoration: BoxDecoration(
-                  color: Colors.grey[800],
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.5),
-                      blurRadius: 30,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
+        const SizedBox(height: 24),
+        // 标题 & 歌手
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                song.title,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
                 ),
-                clipBehavior: Clip.antiAlias,
-                child: song.cover.isNotEmpty
-                    ? Image.network(
-                        song.cover,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const Center(
-                          child: Icon(Icons.album,
-                              size: 96, color: Colors.white24),
-                        ),
-                      )
-                    : const Center(
-                        child: Icon(Icons.album, size: 96, color: Colors.white24),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${song.artist} · 来自 ${song.platform.label}',
+                style: TextStyle(color: Colors.grey[400], fontSize: 14),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        // 进度条（单指上下滑调节）
+        _ProgressSlider(player: widget.player),
+        const SizedBox(height: 16),
+        // 控制按钮：上一首 / 播放暂停 / 下一首
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              Semantics(
+                button: true,
+                label: '上一首，双击播放上一首',
+                child: IconButton(
+                  iconSize: 40,
+                  onPressed: () => widget.player.previous(),
+                  icon:
+                      const Icon(Icons.skip_previous, color: Colors.white),
+                ),
+              ),
+              Semantics(
+                button: true,
+                label: '播放或暂停，双击切换',
+                child: StreamBuilder<PlayerState>(
+                  stream: widget.player.stateStream,
+                  builder: (c, s) {
+                    final playing = s.data?.playing ?? false;
+                    return IconButton(
+                      iconSize: 72,
+                      onPressed: () => widget.player.toggle(),
+                      icon: Icon(
+                        playing
+                            ? Icons.pause_circle_filled
+                            : Icons.play_circle_filled,
+                        color: Colors.greenAccent,
                       ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            // 标题 & 歌手
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    song.title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${song.artist} · 来自 ${song.platform.label}',
-                    style: TextStyle(color: Colors.grey[400], fontSize: 14),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            // 进度条（单指上下滑调节）
-            _ProgressSlider(player: widget.player),
-            const SizedBox(height: 16),
-            // 控制按钮：上一首 / 播放暂停 / 下一首
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  Semantics(
-                    button: true,
-                    label: '上一首，双击播放上一首',
-                    child: IconButton(
-                      iconSize: 40,
-                      onPressed: () => widget.player.previous(),
-                      icon: const Icon(Icons.skip_previous, color: Colors.white),
-                    ),
-                  ),
-                  Semantics(
-                    button: true,
-                    label: '播放或暂停，双击切换',
-                    child: StreamBuilder<PlayerState>(
-                      stream: widget.player.stateStream,
-                      builder: (c, s) {
-                        final playing = s.data?.playing ?? false;
-                        return IconButton(
-                          iconSize: 72,
-                          onPressed: () => widget.player.toggle(),
-                          icon: Icon(
-                            playing
-                                ? Icons.pause_circle_filled
-                                : Icons.play_circle_filled,
-                            color: Colors.greenAccent,
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  Semantics(
-                    button: true,
-                    label: '下一首，双击播放下一首',
-                    child: IconButton(
-                      iconSize: 40,
-                      onPressed: () => widget.player.next(),
-                      icon: const Icon(Icons.skip_next, color: Colors.white),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            // 收藏 + 下载
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _buildBottomAction(
-                  icon: Icons.favorite_border,
-                  label: '收藏',
-                  activeColor: Colors.pinkAccent,
-                  onTap: () => _showFavoritePicker(song),
-                ),
-                const SizedBox(width: 48),
-                _buildBottomAction(
-                  icon: Icons.download,
-                  label: '下载',
-                  activeColor: Colors.blueAccent,
-                  onTap: () {
-                    A11y.announce('已加入下载队列：${song.title}');
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('开始下载：${song.title}')),
                     );
                   },
                 ),
-              ],
+              ),
+              Semantics(
+                button: true,
+                label: '下一首，双击播放下一首',
+                child: IconButton(
+                  iconSize: 40,
+                  onPressed: () => widget.player.next(),
+                  icon: const Icon(Icons.skip_next, color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        // 收藏 + 下载
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _buildBottomAction(
+              icon: Icons.favorite_border,
+              label: '收藏',
+              activeColor: Colors.pinkAccent,
+              onTap: () => _showFavoritePicker(song),
+            ),
+            const SizedBox(width: 48),
+            _buildBottomAction(
+              icon: Icons.download,
+              label: '下载',
+              activeColor: Colors.blueAccent,
+              onTap: () {
+                A11y.announce('已加入下载队列：${song.title}');
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('开始下载：${song.title}')),
+                );
+              },
             ),
           ],
         ),
-      ),
+      ],
     );
   }
 
@@ -326,8 +334,8 @@ class _PlayerPageState extends State<PlayerPage> {
           TextButton(
             onPressed: () {
               if (controller.text.trim().isEmpty) return;
-              final pl = widget.playlistService.createLocal(
-                  name: controller.text.trim());
+              final pl = widget.playlistService
+                  .createLocal(name: controller.text.trim());
               widget.playlistService.addSong(pl.id, song);
               Navigator.pop(c);
               A11y.announce('已创建歌单${pl.name}并收藏');
@@ -367,8 +375,6 @@ class _ProgressSliderState extends State<_ProgressSlider> {
               label:
                   '播放进度，当前${_fmt(pos)}，总时长${_fmt(dur)}，单指上下滑动调整进度，向上快进，向下后退',
               value: '${(ratio * 100).round()}%',
-              increasedBy: 1,
-              decreasedBy: 1,
               onIncrease: () {
                 final target = ratio + 0.01;
                 widget.player.seekRatio(target);
@@ -379,43 +385,35 @@ class _ProgressSliderState extends State<_ProgressSlider> {
                 widget.player.seekRatio(target);
                 A11y.announce('后退到${_fmt(dur * target.clamp(0.0, 1.0))}');
               },
-              child: GestureDetector(
-                onVerticalDragUpdate: (d) {
-                  if (d.primaryDelta == null) return;
-                  final delta = -d.primaryDelta! / 400; // 向下 = 后退
-                  widget.player.seekRatio(ratio + delta);
-                },
-                onTap: () => widget.player.toggle(),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Column(
-                    children: [
-                      SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          trackHeight: 4,
-                          thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 7),
-                        ),
-                        child: Slider(
-                          value: ratio.clamp(0.0, 1.0),
-                          activeColor: Colors.greenAccent,
-                          inactiveColor: Colors.grey[700],
-                          onChanged: (r) => widget.player.seekRatio(r),
-                        ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  children: [
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 4,
+                        thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 7),
                       ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(_fmt(pos),
-                              style: TextStyle(
-                                  color: Colors.grey[500], fontSize: 12)),
-                          Text(_fmt(dur),
-                              style: TextStyle(
-                                  color: Colors.grey[500], fontSize: 12)),
-                        ],
+                      child: Slider(
+                        value: ratio.clamp(0.0, 1.0),
+                        activeColor: Colors.greenAccent,
+                        inactiveColor: Colors.grey[700],
+                        onChanged: (r) => widget.player.seekRatio(r),
                       ),
-                    ],
-                  ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(_fmt(pos),
+                            style: TextStyle(
+                                color: Colors.grey[500], fontSize: 12)),
+                        Text(_fmt(dur),
+                            style: TextStyle(
+                                color: Colors.grey[500], fontSize: 12)),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             );

@@ -5,7 +5,6 @@ import '../services/player_service.dart';
 import '../services/playlist_service.dart';
 import '../utils/a11y.dart';
 import '../widgets/song_tile.dart';
-import 'player_page.dart';
 
 class SearchPage extends StatefulWidget {
   final MusicSourceService sourceService;
@@ -68,18 +67,21 @@ class _SearchPageState extends State<SearchPage> {
   void _play(int i) async {
     // 若没 url，则尝试通过音源拉一次
     if (_results[i].url.isEmpty) {
-      final u = await widget.sourceService.getPlayUrl(_results[i]);
+      final u =
+          await widget.sourceService.getPlayUrl(_results[i], quality: widget.player.quality);
       if (u.isNotEmpty) {
-        _results[i] = Song(
-          id: _results[i].id,
-          title: _results[i].title,
-          artist: _results[i].artist,
-          album: _results[i].album,
-          platform: _results[i].platform,
-          cover: _results[i].cover,
-          url: u,
-          duration: _results[i].duration,
-        );
+        setState(() {
+          _results[i] = Song(
+            id: _results[i].id,
+            title: _results[i].title,
+            artist: _results[i].artist,
+            album: _results[i].album,
+            platform: _results[i].platform,
+            cover: _results[i].cover,
+            url: u,
+            duration: _results[i].duration,
+          );
+        });
       }
     }
     await widget.player.play(_results, i);

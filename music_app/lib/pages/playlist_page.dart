@@ -6,7 +6,6 @@ import '../services/player_service.dart';
 import '../services/playlist_service.dart';
 import '../utils/a11y.dart';
 import '../widgets/song_tile.dart';
-import 'player_page.dart';
 
 class PlaylistPage extends StatefulWidget {
   final PlaylistService playlistService;
@@ -461,7 +460,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
                           final songs = List.of(list);
                           if (songs[i].url.isEmpty) {
                             final u = await widget.sourceService
-                                .getPlayUrl(songs[i]);
+                                .getPlayUrl(songs[i], quality: widget.player.quality);
                             if (u.isNotEmpty) {
                               songs[i] = Song(
                                 id: songs[i].id,
@@ -479,7 +478,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
                           widget.onOpenPlayer();
                         },
                         onFavorite: () {
-                          A11y.announce('已在歌单${pl.name}中');
+                          _showFavoritePickerInDetail(context, pl, list[i]);
                         },
                         onDownload: () {
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -488,6 +487,51 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
                         },
                       ),
                     ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showFavoritePickerInDetail(
+      BuildContext context, Playlist current, Song song) {
+    final others =
+        widget.playlistService.all.where((p) => p.id != current.id).toList();
+    if (others.isEmpty) {
+      A11y.announce('没有其他歌单可收藏');
+      return;
+    }
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => Container(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        color: const Color(0xFF1A1A1A),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('收藏《${song.title}》到其他歌单',
+                style: const TextStyle(color: Colors.white, fontSize: 18)),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 300,
+              child: ListView(
+                children: others
+                    .map((p) => ListTile(
+                          title: Text(p.name,
+                              style: const TextStyle(color: Colors.white)),
+                          subtitle: Text('${p.songs.length}首',
+                              style: TextStyle(color: Colors.grey[400])),
+                          onTap: () {
+                            widget.playlistService.addSong(p.id, song);
+                            Navigator.pop(c);
+                            A11y.announce('已收藏到${p.name}');
+                          },
+                        ))
+                    .toList(),
+              ),
             ),
           ],
         ),

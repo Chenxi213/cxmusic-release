@@ -41,6 +41,7 @@ class _ChenxiMusicAppState extends State<ChenxiMusicApp> {
     _player = PlayerService();
     _playlistService = PlaylistService();
     _settings = SettingsService();
+    _player.attachSettings(_settings);
     WidgetsBinding.instance.addPostFrameCallback((_) => _initDefaultSource());
   }
 
@@ -123,11 +124,13 @@ class _ChenxiMusicAppState extends State<ChenxiMusicApp> {
           ChartPage(
             sourceService: _sourceService,
             player: _player,
+            playlistService: _playlistService,
             onOpenPlayer: _openPlayer,
           ),
           SettingsPage(
             sourceService: _sourceService,
             settings: _settings,
+            player: _player,
             onSettingsChanged: () => setState(() {}),
           ),
         ],

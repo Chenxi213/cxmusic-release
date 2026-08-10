@@ -2,18 +2,21 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/music_source_service.dart';
 import '../services/player_service.dart';
+import '../services/playlist_service.dart';
 import '../utils/a11y.dart';
 import '../widgets/song_tile.dart';
 
 class ChartPage extends StatefulWidget {
   final MusicSourceService sourceService;
   final PlayerService player;
+  final PlaylistService playlistService;
   final VoidCallback onOpenPlayer;
 
   const ChartPage({
     super.key,
     required this.sourceService,
     required this.player,
+    required this.playlistService,
     required this.onOpenPlayer,
   });
 
@@ -163,6 +166,7 @@ class _ChartPageState extends State<ChartPage> {
                           chart: chart,
                           sourceService: widget.sourceService,
                           player: widget.player,
+                          playlistService: widget.playlistService,
                           onOpenPlayer: widget.onOpenPlayer,
                         ),
                       ),
@@ -197,12 +201,14 @@ class _ChartSongsPage extends StatefulWidget {
   final ChartItem chart;
   final MusicSourceService sourceService;
   final PlayerService player;
+  final PlaylistService playlistService;
   final VoidCallback onOpenPlayer;
 
   const _ChartSongsPage({
     required this.chart,
     required this.sourceService,
     required this.player,
+    required this.playlistService,
     required this.onOpenPlayer,
   });
 
@@ -251,7 +257,7 @@ class _ChartSongsPageState extends State<_ChartSongsPage> {
                       final songs = List.of(list);
                       if (songs[i].url.isEmpty) {
                         final u = await widget.sourceService
-                            .getPlayUrl(songs[i]);
+                            .getPlayUrl(songs[i], quality: widget.player.quality);
                         if (u.isNotEmpty) {
                           songs[i] = Song(
                             id: songs[i].id,
@@ -269,9 +275,13 @@ class _ChartSongsPageState extends State<_ChartSongsPage> {
                       widget.onOpenPlayer();
                     },
                     onFavorite: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('请先在歌单页创建歌单')),
-                      );
+                      if (widget.playlistService.all.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('请先在歌单页创建歌单')),
+                        );
+                      } else {
+                        _showFavoritePicker(context, list[i]);
+                      }
                     },
                     onDownload: () {
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -281,6 +291,47 @@ class _ChartSongsPageState extends State<_ChartSongsPage> {
                   ),
                 );
         },
+      ),
+    );
+  }
+
+  void _showFavoritePicker(BuildContext context, Song song) {
+    final pls = widget.playlistService.all;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => Container(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        color: const Color(0xFF1A1A1A),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('收藏《${song.title}》到歌单',
+                style: const TextStyle(color: Colors.white, fontSize: 18)),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 320,
+              child: ListView(
+                children: [
+                  ...pls.map(
+                    (p) => ListTile(
+                      title: Text(p.name,
+                          style: const TextStyle(color: Colors.white)),
+                      subtitle: Text('${p.songs.length}首',
+                          style: TextStyle(color: Colors.grey[400])),
+                      onTap: () {
+                        widget.playlistService.addSong(p.id, song);
+                        Navigator.pop(c);
+                        A11y.announce('已收藏到${p.name}');
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

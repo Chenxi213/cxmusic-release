@@ -27,6 +27,13 @@ jobs:
         with:
           xcode-version: latest-stable
 
+      - name: Generate iOS project scaffolding
+        working-directory: music_app
+        run: |
+          # flutter create 不会覆盖已存在的文件（lib/、pubspec.yaml、ios/Runner/Info.plist、ios/Podfile）
+          # 只补齐缺失的 Runner.xcworkspace / AppDelegate.swift / Main.storyboard / Assets.xcassets 等
+          flutter create . --platforms=ios --org com.chenxi --project-name music_app
+
       - name: Flutter pub get
         working-directory: music_app
         run: flutter pub get
@@ -54,6 +61,7 @@ jobs:
             | xcpretty && exit ${PIPESTATUS[0]}
 
       - name: Create ExportOptions.plist
+        working-directory: music_app
         run: |
           cat > ExportOptions.plist <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
@@ -66,7 +74,6 @@ jobs:
             <key>teamID</key><string></string>
             <key>uploadBitcode</key><false/>
             <key>uploadSymbols</key><false/>
-            <key>thinning</key><string>&lt;none&gt;</string>
           </dict>
           </plist>
           EOF
@@ -77,14 +84,14 @@ jobs:
           xcodebuild -exportArchive \
             -archivePath build/ios/Runner.xcarchive \
             -exportPath build/ios/unsigned \
-            -exportOptionsPlist ../../ExportOptions.plist \
+            -exportOptionsPlist ExportOptions.plist \
             CODE_SIGNING_ALLOWED=NO \
             | xcpretty && exit ${PIPESTATUS[0]}
 
       - name: Rename IPA with version
         working-directory: music_app/build/ios/unsigned
         run: |
-          FILENAME="music-app-unsigned-${GITHUB_REF_NAME:-snapshot}.ipa"
+          FILENAME="chenxi-music-unsigned-${GITHUB_REF_NAME:-snapshot}.ipa"
           mv *.ipa "$FILENAME" 2>/dev/null || true
           echo "File: $(ls -1 *.ipa | head -1)"
 
