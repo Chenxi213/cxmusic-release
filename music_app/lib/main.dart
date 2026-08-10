@@ -1,115 +1,53 @@
 import 'package:flutter/material.dart';
-import 'package:just_audio/just_audio.dart';
-import 'package:rxdart/rxdart.dart';
-import 'package:audio_service/audio_service.dart';
-
-class Song {
-  final String title;
-  final String artist;
-  final String cover;
-  final String url;
-
-  Song({
-    required this.title,
-    required this.artist,
-    required this.cover,
-    required this.url,
-  });
-}
-
-// =====================================================================
-// 在这里替换成你安卓版实际的音乐源 / API 数据
-// =====================================================================
-final List<Song> _demoSongs = [
-  Song(
-    title: '示例歌曲 1',
-    artist: '演示歌手',
-    cover:
-        'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=600',
-    url:
-        'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
-  ),
-  Song(
-    title: '示例歌曲 2',
-    artist: '演示歌手',
-    cover:
-        'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600',
-    url:
-        'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3',
-  ),
-  Song(
-    title: '示例歌曲 3',
-    artist: '演示歌手',
-    cover:
-        'https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=600',
-    url:
-        'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3',
-  ),
-];
+import 'models/models.dart';
+import 'services/music_source_service.dart';
+import 'services/player_service.dart';
+import 'services/playlist_service.dart';
+import 'services/settings_service.dart';
+import 'pages/search_page.dart';
+import 'pages/playlist_page.dart';
+import 'pages/chart_page.dart';
+import 'pages/settings_page.dart';
+import 'pages/player_page.dart';
+import 'utils/constants.dart';
+import 'utils/a11y.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MusicApp());
+  runApp(const ChenxiMusicApp());
 }
 
-class MusicApp extends StatelessWidget {
-  const MusicApp({super.key});
+class ChenxiMusicApp extends StatefulWidget {
+  const ChenxiMusicApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Music',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        primaryColor: Colors.white,
-        scaffoldBackgroundColor: const Color(0xFF121212),
-      ),
-      home: const HomePage(),
-    );
-  }
+  State<ChenxiMusicApp> createState() => _ChenxiMusicAppState();
 }
 
-class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+class _ChenxiMusicAppState extends State<ChenxiMusicApp> {
+  late final MusicSourceService _sourceService;
+  late final PlayerService _player;
+  late final PlaylistService _playlistService;
+  late final SettingsService _settings;
 
-  @override
-  State<HomePage> createState() => _HomePageState();
-}
-
-class _HomePageState extends State<HomePage> {
-  late final AudioPlayer _player;
-  int _currentIndex = 0;
-  bool _initialized = false;
+  int _tab = 0;
+  bool _playerOpen = false;
+  final _navKey = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
     super.initState();
-    _player = AudioPlayer();
-    _loadPlaylist();
+    _sourceService = MusicSourceService();
+    _player = PlayerService();
+    _playlistService = PlaylistService();
+    _settings = SettingsService();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initDefaultSource());
   }
 
-  Future<void> _loadPlaylist() async {
-    final playlist = ConcatenatingAudioSource(
-      children: _demoSongs
-          .map((s) => AudioSource.uri(
-                Uri.parse(s.url),
-                tag: MediaItem(
-                  id: s.url,
-                  title: s.title,
-                  artist: s.artist,
-                  artUri: Uri.parse(s.cover),
-                ),
-              ))
-          .toList(),
-    );
+  Future<void> _initDefaultSource() async {
     try {
-      await _player.setAudioSource(playlist);
-    } catch (e) {
-      debugPrint('加载失败: $e');
-    }
-    if (mounted) setState(() => _initialized = true);
+      await _sourceService.importFromUrl(AppConst.builtinSourceUrl);
+    } catch (_) {}
   }
 
   @override
@@ -118,264 +56,125 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  Song get _currentSong => _demoSongs[_currentIndex];
+  void _openPlayer() {
+    if (_playerOpen) return;
+    _playerOpen = true;
+    _navKey.currentState?.push(
+      MaterialPageRoute(
+        builder: (_) => PlayerPage(
+          player: _player,
+          playlistService: _playlistService,
+        ),
+      ),
+    ).then((_) => _playerOpen = false);
+  }
 
   @override
   Widget build(BuildContext context) {
+    return MaterialApp(
+      title: AppConst.appName,
+      debugShowCheckedModeBanner: false,
+      navigatorKey: _navKey,
+      theme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF121212),
+        primarySwatch: _createMaterialColor(const Color(0xFF69F0AE)),
+        fontFamily: null,
+      ),
+      home: _buildScaffold(),
+    );
+  }
+
+  MaterialColor _createMaterialColor(Color color) {
+    final strengths = <double>[.05];
+    final swatch = <int, Color>{};
+    final r = color.red, g = color.green, b = color.blue;
+    for (int i = 1; i < 10; i++) strengths.add(0.1 * i);
+    for (final s in strengths) {
+      final ds = 0.5 - s;
+      swatch[(s * 1000).round()] = Color.fromRGBO(
+        r + ((ds < 0 ? r : (255 - r)) * ds).round(),
+        g + ((ds < 0 ? g : (255 - g)) * ds).round(),
+        b + ((ds < 0 ? b : (255 - b)) * ds).round(),
+        1,
+      );
+    }
+    return MaterialColor(color.value, swatch);
+  }
+
+  Widget _buildScaffold() {
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        title: const Text('我的音乐', style: TextStyle(color: Colors.white)),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.search, color: Colors.white),
-            onPressed: () {},
+      body: IndexedStack(
+        index: _tab,
+        children: [
+          SearchPage(
+            sourceService: _sourceService,
+            player: _player,
+            playlistService: _playlistService,
+            onOpenPlayer: _openPlayer,
+          ),
+          PlaylistPage(
+            playlistService: _playlistService,
+            sourceService: _sourceService,
+            player: _player,
+            onOpenPlayer: _openPlayer,
+          ),
+          ChartPage(
+            sourceService: _sourceService,
+            player: _player,
+            onOpenPlayer: _openPlayer,
+          ),
+          SettingsPage(
+            sourceService: _sourceService,
+            settings: _settings,
+            onSettingsChanged: () => setState(() {}),
           ),
         ],
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: _initialized
-                  ? ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      itemCount: _demoSongs.length,
-                      itemBuilder: (context, index) {
-                        final song = _demoSongs[index];
-                        final isPlaying =
-                            _currentIndex == index &&
-                            _player.playing;
-                        return ListTile(
-                          onTap: () async {
-                            setState(() => _currentIndex = index);
-                            await _player.seek(Duration.zero, index: index);
-                            _player.play();
-                          },
-                          leading: ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: Image.network(
-                              song.cover,
-                              width: 48,
-                              height: 48,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
-                                width: 48,
-                                height: 48,
-                                color: Colors.grey[800],
-                                child:
-                                    const Icon(Icons.music_note, color: Colors.white54),
-                              ),
-                            ),
-                          ),
-                          title: Text(
-                            song.title,
-                            style: TextStyle(
-                              color: isPlaying
-                                  ? Colors.greenAccent
-                                  : Colors.white,
-                              fontWeight:
-                                  isPlaying ? FontWeight.bold : FontWeight.normal,
-                            ),
-                          ),
-                          subtitle: Text(
-                            song.artist,
-                            style: TextStyle(color: Colors.grey[400]),
-                          ),
-                          trailing: isPlaying
-                              ? const Icon(Icons.equalizer, color: Colors.greenAccent)
-                              : const Icon(Icons.play_arrow, color: Colors.white54),
-                        );
-                      },
-                    )
-                  : const Center(
-                      child: CircularProgressIndicator(color: Colors.white),
-                    ),
+      bottomNavigationBar: Semantics(
+        label: '底部导航，共4项，单指左右滑动切换，双击选中',
+        child: NavigationBar(
+          backgroundColor: const Color(0xFF1A1A1A),
+          selectedIndex: _tab,
+          onDestinationSelected: (i) {
+            setState(() => _tab = i);
+            A11y.announce('已切换到${_tabLabel(i)}');
+          },
+          destinations: [
+            NavigationDestination(
+              icon: const Icon(Icons.search_outlined),
+              selectedIcon: const Icon(Icons.search),
+              label: '搜索',
             ),
-            _PlayerBar(
-              player: _player,
-              song: _currentSong,
-              onPrevious: () {
-                setState(() {
-                  _currentIndex =
-                      (_currentIndex - 1 + _demoSongs.length) %
-                      _demoSongs.length;
-                });
-                _player.seekToPrevious();
-              },
-              onNext: () {
-                setState(() {
-                  _currentIndex = (_currentIndex + 1) % _demoSongs.length;
-                });
-                _player.seekToNext();
-              },
-              onTogglePlay: () => _player.playing ? _player.pause() : _player.play(),
-              onSeek: (p) => _player.seek(_player.duration! * p),
+            NavigationDestination(
+              icon: const Icon(Icons.library_music_outlined),
+              selectedIcon: const Icon(Icons.library_music),
+              label: '歌单',
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.bar_chart_outlined),
+              selectedIcon: const Icon(Icons.bar_chart),
+              label: '排行榜',
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.settings_outlined),
+              selectedIcon: const Icon(Icons.settings),
+              label: '设置',
             ),
           ],
         ),
       ),
     );
   }
-}
 
-class _PlayerBar extends StatelessWidget {
-  final AudioPlayer player;
-  final Song song;
-  final VoidCallback onPrevious;
-  final VoidCallback onNext;
-  final VoidCallback onTogglePlay;
-  final ValueChanged<double> onSeek;
-
-  const _PlayerBar({
-    required this.player,
-    required this.song,
-    required this.onPrevious,
-    required this.onNext,
-    required this.onTogglePlay,
-    required this.onSeek,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E1E1E),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.3),
-            blurRadius: 20,
-            offset: const Offset(0, -4),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.network(
-                  song.cover,
-                  width: 56,
-                  height: 56,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    width: 56,
-                    height: 56,
-                    color: Colors.grey[800],
-                    child: const Icon(Icons.album, color: Colors.white54),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      song.title,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      song.artist,
-                      style: TextStyle(color: Colors.grey[400], fontSize: 13),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                onPressed: onPrevious,
-                icon: const Icon(Icons.skip_previous, color: Colors.white),
-              ),
-              StreamBuilder<PlayerState>(
-                stream: player.playerStateStream,
-                builder: (context, snapshot) {
-                  final playing = snapshot.data?.playing ?? false;
-                  return IconButton(
-                    iconSize: 40,
-                    onPressed: onTogglePlay,
-                    icon: Icon(
-                      playing ? Icons.pause_circle_filled : Icons.play_circle_filled,
-                      color: Colors.greenAccent,
-                    ),
-                  );
-                },
-              ),
-              IconButton(
-                onPressed: onNext,
-                icon: const Icon(Icons.skip_next, color: Colors.white),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          _buildProgressBar(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildProgressBar() {
-    return StreamBuilder<Duration?>(
-      stream: Rx.combineLatest2<Duration?, Duration?, (Duration?, Duration?)>(
-        player.positionStream,
-        player.durationStream,
-        (a, b) => (a, b),
-      ),
-      builder: (context, snapshot) {
-        final position = snapshot.data?.$1 ?? Duration.zero;
-        final duration = snapshot.data?.$2 ?? Duration.zero;
-        final ratio = duration.inMilliseconds == 0
-            ? 0.0
-            : position.inMilliseconds / duration.inMilliseconds;
-        return Row(
-          children: [
-            Text(
-              _format(position),
-              style: TextStyle(color: Colors.grey[500], fontSize: 11),
-            ),
-            Expanded(
-              child: SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 3,
-                  thumbShape:
-                      const RoundSliderThumbShape(enabledThumbRadius: 6),
-                  overlayShape:
-                      const RoundSliderOverlayShape(overlayRadius: 10),
-                ),
-                child: Slider(
-                  value: ratio.clamp(0.0, 1.0),
-                  activeColor: Colors.greenAccent,
-                  inactiveColor: Colors.grey[700],
-                  onChanged: onSeek,
-                ),
-              ),
-            ),
-            Text(
-              _format(duration),
-              style: TextStyle(color: Colors.grey[500], fontSize: 11),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  static String _format(Duration d) {
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$m:$s';
+  static String _tabLabel(int i) {
+    return switch (i) {
+      0 => '搜索',
+      1 => '歌单',
+      2 => '排行榜',
+      3 => '设置',
+      _ => '',
+    };
   }
 }
