@@ -39,13 +39,21 @@ jobs:
           flutter config --enable-ios
 
           echo "================= Step 1: flutter create --overwrite --platforms=ios ===================="
+          mkdir -p /tmp/ios_bak
           if [ -f ios/Runner/Info.plist ]; then
-            mkdir -p /tmp/ios_bak
             cp -v ios/Runner/Info.plist /tmp/ios_bak/Info.plist
             [ -d ios/Runner/Base.lproj ] && cp -r ios/Runner/Base.lproj /tmp/ios_bak/Base.lproj || true
-            echo "Backup 完成"
-            ls -la /tmp/ios_bak/
           fi
+          # flutter create --overwrite 会覆盖 pubspec/lib/analysis_options! 一定要先备份!
+          cp -v pubspec.yaml /tmp/ios_bak/pubspec.yaml
+          [ -f pubspec.lock ] && cp -v pubspec.lock /tmp/ios_bak/pubspec.lock || true
+          [ -f analysis_options.yaml ] && cp -v analysis_options.yaml /tmp/ios_bak/analysis_options.yaml || true
+          if [ -d lib ]; then
+            cp -r lib /tmp/ios_bak/lib
+            echo "lib/ 备份 OK, 文件数: $(find /tmp/ios_bak/lib -type f | wc -l)"
+          fi
+          echo "备份目录 /tmp/ios_bak:"
+          ls -la /tmp/ios_bak/
           rm -rf ios .dart_tool
           flutter create . \
             --platforms=ios \
@@ -57,12 +65,24 @@ jobs:
           ls -la ios/
           ls -la ios/Runner/ | head -20
 
+          echo "================= Step 1b: 还原 pubspec/lib/analysis_options/Info.plist ===================="
+          cp -v /tmp/ios_bak/pubspec.yaml ./pubspec.yaml
+          [ -f /tmp/ios_bak/pubspec.lock ] && cp -v /tmp/ios_bak/pubspec.lock ./pubspec.lock || true
+          [ -f /tmp/ios_bak/analysis_options.yaml ] && cp -v /tmp/ios_bak/analysis_options.yaml ./analysis_options.yaml || true
+          if [ -d /tmp/ios_bak/lib ]; then
+            rm -rf lib
+            cp -r /tmp/ios_bak/lib lib
+            echo "lib/ 已还原, 文件数: $(find lib -type f | wc -l)"
+            head -30 lib/main.dart
+          fi
           if [ -f /tmp/ios_bak/Info.plist ]; then
             cp -v /tmp/ios_bak/Info.plist ios/Runner/Info.plist
             [ -d /tmp/ios_bak/Base.lproj ] && cp -r /tmp/ios_bak/Base.lproj ios/Runner/Base.lproj || true
             echo "Info.plist 已还原"
           fi
-          echo "Info.plist 内容 (前 40 行):"
+          echo "还原后的 pubspec dependencies:"
+          grep -A15 "dependencies:" pubspec.yaml
+          echo "Info.plist 前 40 行:"
           head -40 ios/Runner/Info.plist
 
           echo "================= Step 2: flutter pub get ===================="
