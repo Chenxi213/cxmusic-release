@@ -1,0 +1,34 @@
+# ====== Flutter/Dart ======
+.dart_tool/
+.packages
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+
+# ====== Android ======
+android/.gradle/
+android/local.properties
+android/.idea/
+*.iml
+android/app/build/
+
+# ====== iOS ======
+ios/Flutter/Flutter.framework
+ios/Flutter/Flutter.podspec
+ios/Flutter/App.framework
+ios/Flutter/Generated.xcconfig
+ios/Runner.xcworkspace/
+ios/Pods/
+ios/.symlinks/
+ios/Runner/GeneratedPluginRegistrant.*
+*.xcuserdata/
+*.xccheckout
+
+# ====== IDE ======
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store

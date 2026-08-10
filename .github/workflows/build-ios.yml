@@ -1,0 +1,103 @@
+name: Build Unsigned iOS IPA (Flutter)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-14
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: stable
+          cache: true
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Flutter pub get
+        working-directory: music_app
+        run: flutter pub get
+
+      - name: Flutter build iOS (no-codesign)
+        working-directory: music_app
+        run: |
+          flutter build ios \
+            --release \
+            --no-codesign \
+            --silent
+
+      - name: Archive with xcodebuild
+        working-directory: music_app
+        run: |
+          xcodebuild archive \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -archivePath build/ios/Runner.xcarchive \
+            -destination "generic/platform=iOS" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            | xcpretty && exit ${PIPESTATUS[0]}
+
+      - name: Create ExportOptions.plist
+        run: |
+          cat > ExportOptions.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+            "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>development</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>teamID</key><string></string>
+            <key>uploadBitcode</key><false/>
+            <key>uploadSymbols</key><false/>
+            <key>thinning</key><string>&lt;none&gt;</string>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Export unsigned IPA
+        working-directory: music_app
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath build/ios/Runner.xcarchive \
+            -exportPath build/ios/unsigned \
+            -exportOptionsPlist ../../ExportOptions.plist \
+            CODE_SIGNING_ALLOWED=NO \
+            | xcpretty && exit ${PIPESTATUS[0]}
+
+      - name: Rename IPA with version
+        working-directory: music_app/build/ios/unsigned
+        run: |
+          FILENAME="music-app-unsigned-${GITHUB_REF_NAME:-snapshot}.ipa"
+          mv *.ipa "$FILENAME" 2>/dev/null || true
+          echo "File: $(ls -1 *.ipa | head -1)"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ipa
+          path: music_app/build/ios/unsigned/*.ipa
+          retention-days: 30
+
+      - name: Attach to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: music_app/build/ios/unsigned/*.ipa
+          generate_release_notes: true
