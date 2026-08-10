@@ -66,8 +66,29 @@ jobs:
           head -40 ios/Runner/Info.plist
 
           echo "================= Step 2: flutter pub get ===================="
-          flutter pub get 2>&1 | tail -20
-          echo "--- pub get 后 .dart_tool & root dotfiles ---"
+          # 关键: 启用 pipefail, 否则 set -e 即使 flutter pub get 失败, 管道末端 tail 成功也会被视为成功!
+          set -o pipefail
+          PUB_OK=0
+          for i in 1 2 3; do
+            echo "--- flutter pub get (尝试 $i) ---"
+            if flutter pub get > /tmp/pub_get.log 2>&1; then
+              tail -30 /tmp/pub_get.log
+              PUB_OK=1
+              break
+            fi
+            echo "[尝试 $i 失败 RC=$?] pub_get.log 最后 80 行:"
+            tail -80 /tmp/pub_get.log || true
+            sleep 10
+          done
+          set +o pipefail
+          if [ "$PUB_OK" != "1" ]; then
+            echo "ERROR: flutter pub get 3 次均失败, 上传 diagnostics 后终止"
+            cp /tmp/pub_get.log /tmp/diag_pub_get.log 2>/dev/null || true
+            exit 1
+          fi
+          echo "--- pub get 成功 - 验证 package_config.json 中 expected packages ---"
+          python3 "${GITHUB_WORKSPACE}/.github/scripts/verify_pub_deps.py" "$PWD" just_audio http
+          echo "--- root dotfiles after pub get ---"
           ls -la .dart_tool/ | head -15 || true
           echo "--- ios/Flutter 目录 ---"
           ls -la ios/Flutter/ || true
@@ -351,6 +372,8 @@ jobs:
           for i in 1 2 3 fallback; do
             [ -f /tmp/pod_install_${i}.log ] && cp /tmp/pod_install_${i}.log /tmp/diag/pod_install_${i}.log
           done
+          [ -f /tmp/pub_get.log ] && cp /tmp/pub_get.log /tmp/diag/pub_get.log
+          [ -f /tmp/diag_pub_get.log ] && cp /tmp/diag_pub_get.log /tmp/diag/diag_pub_get.log
           [ -f ios/Flutter/Generated.xcconfig ] && cp ios/Flutter/Generated.xcconfig /tmp/diag/Generated.xcconfig
           [ -f ios/Flutter/flutter_export_environment.sh ] && cp ios/Flutter/flutter_export_environment.sh /tmp/diag/flutter_export_environment.sh
           [ -f ios/Flutter/Debug.xcconfig ] && cp ios/Flutter/Debug.xcconfig /tmp/diag/Debug.xcconfig
