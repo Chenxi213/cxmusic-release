@@ -43,8 +43,7 @@ jobs:
         run: |
           flutter build ios \
             --release \
-            --no-codesign \
-            --silent
+            --no-codesign
 
       - name: Archive with xcodebuild
         working-directory: music_app
@@ -58,7 +57,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            | xcpretty && exit ${PIPESTATUS[0]}
+            -quiet
 
       - name: Create ExportOptions.plist
         working-directory: music_app
@@ -86,7 +85,7 @@ jobs:
             -exportPath build/ios/unsigned \
             -exportOptionsPlist ExportOptions.plist \
             CODE_SIGNING_ALLOWED=NO \
-            | xcpretty && exit ${PIPESTATUS[0]}
+            -quiet
 
       - name: Rename IPA with version
         working-directory: music_app/build/ios/unsigned
