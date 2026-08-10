@@ -27,7 +27,7 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Setup iOS scaffold + pub get + Pod install (合并一步, 顺序稳定)
+      - name: Setup iOS scaffold + pub get + Pod install
         working-directory: music_app
         run: |
           set -e
@@ -36,10 +36,8 @@ jobs:
           echo "FLUTTER_ROOT=$FLUTTER_ROOT"
           which flutter
           flutter --version
-
           flutter config --enable-ios
 
-          # ===== Step 1: 备份自定义 Info.plist, 干净重建 ios 脚手架 =====
           echo "================= Step 1: flutter create --overwrite --platforms=ios ===================="
           if [ -f ios/Runner/Info.plist ]; then
             mkdir -p /tmp/ios_bak
@@ -49,18 +47,16 @@ jobs:
             ls -la /tmp/ios_bak/
           fi
           rm -rf ios .dart_tool
-          echo "ios 已删除, 现在开始 flutter create --overwrite --platforms=ios:"
           flutter create . \
             --platforms=ios \
             --org com.chenxi \
             --project-name music_app \
             --no-pub \
             --overwrite 2>&1 | tail -15
-          echo "flutter create 完成, ios/ 的文件列表:"
+          echo "flutter create 完成"
           ls -la ios/
           ls -la ios/Runner/ | head -20
 
-          # 还原自定义 Info.plist
           if [ -f /tmp/ios_bak/Info.plist ]; then
             cp -v /tmp/ios_bak/Info.plist ios/Runner/Info.plist
             [ -d /tmp/ios_bak/Base.lproj ] && cp -r /tmp/ios_bak/Base.lproj ios/Runner/Base.lproj || true
@@ -69,28 +65,24 @@ jobs:
           echo "Info.plist 内容 (前 40 行):"
           head -40 ios/Runner/Info.plist
 
-          # ===== Step 2: flutter pub get =====
           echo "================= Step 2: flutter pub get ===================="
           flutter pub get 2>&1 | tail -20
           echo "--- pub get 后 .dart_tool & root dotfiles ---"
           ls -la .dart_tool/ | head -15 || true
           echo "--- ios/Flutter 目录 ---"
           ls -la ios/Flutter/ || true
-          echo "--- .flutter-plugins-dependencies & .flutter-plugins check ---"
-          ls -la .flutter-plugins* 2>/dev/null || echo "(根目录无 .flutter-plugins 系列文件)"
+          echo "--- .flutter-plugins check ---"
+          ls -la .flutter-plugins* 2>/dev/null || echo "(根目录无)"
           ls -la .dart_tool/flutter-plugins* 2>/dev/null || echo "(.dart_tool 下也没有)"
 
-          # ===== Step 3: precache iOS 并把 Flutter.xcframework 手动放到 ios/Flutter (podhelper 需要) =====
-          echo "================= Step 3: flutter precache --ios ===================="
+          echo "================= Step 3: flutter precache --ios + Flutter.xcframework 拷贝 ===================="
           flutter precache --ios 2>&1 | tail -5
-          echo "Flutter engine artifacts:"
           if [ -d "$FLUTTER_ROOT/bin/cache/artifacts/engine" ]; then
             for d in ios ios-release ios-profile; do
               echo "--- $FLUTTER_ROOT/bin/cache/artifacts/engine/$d ---"
               ls "$FLUTTER_ROOT/bin/cache/artifacts/engine/$d" 2>/dev/null | head -10 || true
             done
           fi
-          # 手动把 Flutter.xcframework 放进 ios/Flutter (podhelper 会从这读, build 时也需要)
           if [ ! -d "ios/Flutter/Flutter.xcframework" ]; then
             SRC="$FLUTTER_ROOT/bin/cache/artifacts/engine/ios-release/Flutter.xcframework"
             [ -d "$SRC" ] || SRC="$FLUTTER_ROOT/bin/cache/artifacts/engine/ios/Flutter.xcframework"
@@ -101,7 +93,6 @@ jobs:
               echo "WARNING: Flutter.xcframework not found in cache"
             fi
           fi
-          # 再复制一份 App.framework 占位 (podhelper 可能需要)
           if [ ! -d "ios/Flutter/App.framework" ]; then
             mkdir -p ios/Flutter/App.framework
             touch ios/Flutter/App.framework/keep
@@ -109,7 +100,6 @@ jobs:
           echo "ios/Flutter after precache + copy:"
           ls -la ios/Flutter/
 
-          # ===== Step 4: 确保 Generated.xcconfig 含 FLUTTER_ROOT =====
           echo "================= Step 4: patch Generated.xcconfig ===================="
           GEN=ios/Flutter/Generated.xcconfig
           echo "before: $GEN content:"
@@ -126,68 +116,17 @@ jobs:
           echo "after:"
           cat "$GEN"
 
-          # ===== Step 5: 确保 Podfile 存在(必要时用 python 写, 避免 bash heredoc 问题) =====
           echo "================= Step 5: 写 Podfile ===================="
           if [ ! -f ios/Podfile ]; then
-            echo "Podfile 不存在, 用 python 写入标准模板"
-            python3 <<'PYEOF'
-import os
-pod = r'''# Uncomment this line to define a global platform for your project
-platform :ios, '13.0'
-
-ENV['COCOAPODS_DISABLE_STATS'] = 'true'
-
-project 'Runner', {
-  'Debug' => :debug,
-  'Profile' => :release,
-  'Release' => :release,
-}
-
-def flutter_root
-  gen = File.expand_path(File.join('..', 'Flutter', 'Generated.xcconfig'), __FILE__)
-  raise "#{gen} must exist. Make sure flutter pub get is executed first" unless File.exist?(gen)
-  File.foreach(gen) do |line|
-    m = line.match(/FLUTTER_ROOT\=(.*)/)
-    return m[1].strip if m
-  end
-  raise "FLUTTER_ROOT not found in #{gen}"
-end
-
-require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
-flutter_ios_podfile_setup
-
-target 'Runner' do
-  use_frameworks!
-  use_modular_headers!
-  flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
-end
-
-post_install do |installer|
-  installer.pods_project.targets.each do |target|
-    flutter_additional_ios_build_settings(target)
-    target.build_configurations.each do |config|
-      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '13.0'
-      config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
-      config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
-      config.build_settings['EXPANDED_CODE_SIGN_IDENTITY'] = ''
-    end
-  end
-end
-'''
-            os.makedirs('ios', exist_ok=True)
-            with open('ios/Podfile', 'w') as f:
-                f.write(pod)
-            print("wrote Podfile, size:", os.path.getsize('ios/Podfile'))
-PYEOF
+            echo "Podfile 不存在, 用脚本写标准模板"
+            python3 "${GITHUB_WORKSPACE}/.github/scripts/write_default_podfile.py" "$PWD"
           fi
           echo "Podfile 存在性检查:"
           ls -la ios/Podfile
           echo "Podfile 前 20 行:"
           head -20 ios/Podfile
 
-          # ===== Step 6: 调整 pbxproj deployment target + 安装 CocoaPods 并 pod install =====
-          echo "================= Step 6: 安装 CocoaPods 并 pod install ===================="
-          # 6a. 先把 pbxproj 中所有 IPHONEOS_DEPLOYMENT_TARGET 改成 13.0 (避免 pod 时最低版本过低报错)
+          echo "================= Step 6: patch pbxproj deployment target + pod install ===================="
           PBXPROJ=ios/Runner.xcodeproj/project.pbxproj
           echo "--- pbxproj deployment targets before patch ---"
           grep -E "IPHONEOS_DEPLOYMENT_TARGET" "$PBXPROJ" | head -10 || true
@@ -201,7 +140,7 @@ PYEOF
           cd ios
           rm -f Podfile.lock Manifest.lock
           pod deintegrate 2>&1 | tail -3 || true
-          echo "--- 开始 pod install (第 1 次: --repo-update) ---"
+          echo "--- pod install (第 1 次: --repo-update) ---"
           set +e
           pod install --repo-update > /tmp/pod_install_1.log 2>&1
           RC1=$?
@@ -212,7 +151,7 @@ PYEOF
           else
             echo "[第 1 次 pod install 失败 RC=$RC1] 最后 50 行:"
             tail -50 /tmp/pod_install_1.log || true
-            echo "--- 开始 pod install --verbose (第 2 次) ---"
+            echo "--- pod install --verbose (第 2 次) ---"
             set +e
             pod install --verbose > /tmp/pod_install_2.log 2>&1
             RC2=$?
@@ -220,7 +159,7 @@ PYEOF
             echo "[第 2 次 RC=$RC2] 最后 250 行:"
             tail -250 /tmp/pod_install_2.log || true
             if [ $RC2 -ne 0 ] || [ ! -d Pods ]; then
-              echo "--- 开始 pod install 第 3 次 (无额外参数) ---"
+              echo "--- pod install 第 3 次 (无额外参数) ---"
               set +e
               pod install > /tmp/pod_install_3.log 2>&1
               RC3=$?
@@ -233,140 +172,31 @@ PYEOF
           if [ -d Pods ]; then
             ls Pods/ | head -30
           else
-            echo "ERROR: 3 次 pod install 均失败! 进入 fallback: 手写 Podfile, 不用 flutter_install_all_ios_pods"
+            echo "3 次 pod install 均失败! 进入 fallback: 手写 Podfile"
             cd ..
-            # Fallback: 先找 .symlinks/plugins (pub get 会创建) 或 .dart_tool/package_config.json 里找 plugins
-            echo "--- 找 Flutter plugins ---"
-            ls -la .dart_tool 2>/dev/null | head
-            PLUGIN_ROOT_1="$PWD/.dart_tool/package_config_subset"
-            SYMLINKS_DIR="$PWD/.symlinks/plugins"
-            PUB_CACHE_DIR="${PUB_CACHE:-$HOME/.pub-cache}"
-            mkdir -p "$SYMLINKS_DIR" 2>/dev/null || true
-            # 从 package_config.json 中解析插件的本地路径 (并创建 .symlinks)
-            python3 <<'PYEOF'
-import json, os, subprocess
-with open('.dart_tool/package_config.json') as f:
-    cfg = json.load(f)
-packages = {p['name']:p['rootUri'].replace('file://','') for p in cfg.get('packages',[])}
-plugins_of_interest = ['just_audio','audio_session','path_provider_foundation','just_audio_media_kit','media_kit',
-                       'media_kit_native_event_loop','media_kit_video','media_kit_libs_ios_audio','shared_preferences_foundation',
-                       'sqflite','sqflite_sqlcipher','url_launcher_ios','permission_handler_apple','flutter_archive']
-rootdir = os.getcwd()
-symlinks_dir = os.path.join(rootdir, '.symlinks', 'plugins')
-os.makedirs(symlinks_dir, exist_ok=True)
-for name,root in packages.items():
-    if name in plugins_of_interest or name.startswith('media_kit') or name.startswith('just_audio') or name.startswith('permission') or name.startswith('shared_preferences') or name.startswith('path_provider') or name.startswith('sqflite') or name.startswith('url_launcher') or name.startswith('flutter_archive'):
-        link = os.path.join(symlinks_dir, name)
-        target = root if os.path.isabs(root) else os.path.join(rootdir, root)
-        if not os.path.exists(target):
-            continue
-        try:
-            if os.path.islink(link): os.remove(link)
-            os.symlink(target, link)
-            print(f"[OK] symlink {name} -> {target}")
-        except Exception as e:
-            print(f"[FAIL] symlink {name}: {e}")
-    else:
-        # 检查是否是 Flutter 插件 (有 pubspec.yaml && ios 目录)
-        pkg_root = root if os.path.isabs(root) else os.path.join(rootdir, root)
-        ios_dir = os.path.join(pkg_root, 'ios')
-        if os.path.isdir(ios_dir):
-            # 有 podspec 就加 symlink
-            any_podspec = any(fn.endswith('.podspec') or fn.endswith('.podspec.json') for fn in os.listdir(ios_dir))
-            if any_podspec:
-                link = os.path.join(symlinks_dir, name)
-                try:
-                    if os.path.islink(link): os.remove(link)
-                    os.symlink(pkg_root, link)
-                    print(f"[PLUGIN] {name} -> {pkg_root}")
-                except Exception as e:
-                    pass
-PYEOF
-            echo "--- .symlinks/plugins dir ---"
-            ls -la .symlinks/plugins 2>/dev/null
+            echo "--- 运行 fallback Podfile 生成脚本 ---"
+            python3 "${GITHUB_WORKSPACE}/.github/scripts/write_fallback_podfile.py" "$PWD"
             cd ios
-            # 重写 Podfile, 完全不依赖 podhelper
-            python3 <<'PYEOF2'
-import os, glob
-# 查找所有 .podspec
-root = os.path.abspath('..')
-pods = {}  # name -> path
-symlinks = os.path.join(root, '.symlinks', 'plugins')
-if os.path.isdir(symlinks):
-  for name in sorted(os.listdir(symlinks)):
-    plugin_root = os.path.realpath(os.path.join(symlinks, name))
-    ios_dir = os.path.join(plugin_root, 'ios')
-    if os.path.isdir(ios_dir):
-      podspecs = sorted(glob.glob(os.path.join(ios_dir, '*.podspec')) + glob.glob(os.path.join(ios_dir,'*.podspec.json')))
-      for ps in podspecs:
-        psname = os.path.splitext(os.path.basename(ps))[0]
-        rel = os.path.relpath(os.path.dirname(ps), '.')
-        pods[psname] = rel
-        print(f"  found pod {psname} at {rel}")
-for pname,ppath in pods.items():
-  print(f"POD: {pname} = {ppath}")
-# 生成 Podfile (不通过 podhelper)
-podfile = r'''platform :ios, '13.0'
-ENV['COCOAPODS_DISABLE_STATS'] = 'true'
-project 'Runner', {
-  'Debug' => :debug,
-  'Profile' => :release,
-  'Release' => :release,
-}
-
-use_frameworks!
-use_modular_headers!
-
-target 'Runner' do
-  # Flutter.framework 已在工程配置中引用, 这里通过 pod Flutter 占位可省略, 但为了兼容 podhelper 之前的行为, 跳过 pod Flutter (以免找不到 podspec)
-  # Flutter pod 将不通过此处声明, 改为直接在工程 build settings 中链接
-'''
-# 逐个插件 pod
-for pname,ppath in pods.items():
-  podfile += f"  pod '{pname}', :path => '{ppath}'\n"
-podfile += r'''end
-
-post_install do |installer|
-  installer.pods_project.targets.each do |target|
-    target.build_configurations.each do |config|
-      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '13.0'
-      config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
-      config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
-      config.build_settings['EXPANDED_CODE_SIGN_IDENTITY'] = ''
-      # 兼容 arm64
-      config.build_settings.delete 'IPHONEOS_DEPLOYMENT_TARGET_SDK' rescue nil
-      config.build_settings['ONLY_ACTIVE_ARCH'] = 'NO'
-      config.build_settings['BUILD_LIBRARY_FOR_DISTRIBUTION'] = 'YES' rescue nil
-    end
-  end
-end
-'''
-with open('Podfile','w') as f:
-  f.write(podfile)
-print(f"Wrote fallback Podfile, {len(pods)} plugins referenced")
-PYEOF2
             echo "--- Fallback Podfile head ---"
             head -50 Podfile
-            echo "--- fallback pod install try 1 ---"
+            echo "--- fallback pod install ---"
             rm -f Podfile.lock
-            pod install --repo-update > /tmp/pod_install_fallback_1.log 2>&1 || true
-            if [ -d Pods ]; then
+            set +e
+            pod install --repo-update > /tmp/pod_install_fallback.log 2>&1
+            RC_FB=$?
+            set -e
+            if [ $RC_FB -eq 0 ] && [ -d Pods ]; then
               echo "fallback pod install 成功 ✓"
               ls Pods/ | head -30
             else
-              tail -80 /tmp/pod_install_fallback_1.log
-              echo "fallback 失败. 最后办法: 不 pod install, 手动链接 plugins. 构建时直接在 xcodebuild 里不链接插件."
-              echo "实际上: 没有 Pods, module 'audio_session' 找不到会编译失败. 我们只能降级: 先 pub downgrade 到无插件? NO. 最后一招: 用纯 Dart 的音频播放不成立."
-              echo "因此这步必须成功. 我们再一次用最简单方式: pod init 后 pod list"
-              rm -f Podfile
-              pod init 2>&1 | tail -5 || true
-              ls -la
+              echo "[fallback 失败 RC=$RC_FB] 最后 120 行:"
+              tail -120 /tmp/pod_install_fallback.log || true
             fi
           fi
           cd ..
           echo "================= iOS scaffold & pods setup 完成 ✓ ===================="
 
-      - name: Strip all signing settings from pbxproj & xcscheme
+      - name: Strip all signing settings from pbxproj
         working-directory: music_app
         run: |
           set -e
@@ -380,15 +210,14 @@ PYEOF2
             s/CODE_SIGN_ENTITLEMENTS\s*=\s*Runner\/Runner\.entitlements;//g;
             s/DEVELOPMENT_ASSET_PATHS\s*=\s*"[^"]*";//g;
           ' "$PBXPROJ"
-          # 再追加一层 BuildSettings：所有 Build 段显式禁用签名
           /usr/bin/perl -i -pe '
             s/(CODE_SIGNING_REQUIRED\s*=\s*)([^;]+);/${1}NO;/g;
             s/(CODE_SIGNING_ALLOWED\s*=\s*)([^;]+);/${1}NO;/g;
           ' "$PBXPROJ" || true
-          echo "== signing settings =="
+          echo "== signing settings after strip =="
           grep -E "DEVELOPMENT_TEAM|CODE_SIGN|PROVISIONING|ENTITLEMENTS" "$PBXPROJ" | head -20 || true
 
-      - name: xcodebuild archive (Flutter run script 自动触发 assemble, 绕开签名检查)
+      - name: xcodebuild archive
         working-directory: music_app
         run: |
           set -o pipefail
@@ -405,9 +234,8 @@ PYEOF2
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
             PROVISIONING_PROFILE="" \
-            -allowProvisioningUpdates \
             -quiet || {
-              echo "xcodebuild archive 失败, 尝试以 build-for-testing 方式出 .app 再手动封 IPA"
+              echo "xcodebuild archive 失败, 尝试 build-for-testing 出 .app 再手动封"
               set -e
               xcodebuild build-for-testing \
                 -workspace ios/Runner.xcworkspace \
@@ -425,7 +253,6 @@ PYEOF2
               mkdir -p build/ios/Runner.xcarchive/Products/Applications
               cp -R "$APPDIR" build/ios/Runner.xcarchive/Products/Applications/Runner.app
             }
-          # 确认 Runner.app 存在
           APPPATH="build/ios/Runner.xcarchive/Products/Applications/Runner.app"
           if [ -d "$APPPATH" ]; then
             echo "Runner.app OK"
@@ -454,7 +281,6 @@ PYEOF2
           </plist>
           EOF
           set +e
-          # exportArchive 也会在最后一步要求签名; 失败则直接手动封装
           xcodebuild -exportArchive \
             -archivePath build/ios/Runner.xcarchive \
             -exportPath build/ios/unsigned \
@@ -466,11 +292,10 @@ PYEOF2
           EXIT=$?
           set -e
           if [ $EXIT -ne 0 ] || ! ls build/ios/unsigned/*.ipa >/dev/null 2>&1; then
-            echo "xcodebuild -exportArchive 签名步骤仍失败, 改为手动 zip 封装 IPA"
+            echo "xcodebuild -exportArchive 仍失败, 改为手动 zip 封装 IPA"
             mkdir -p build/ios/unsigned/Payload
             cp -R build/ios/Runner.xcarchive/Products/Applications/Runner.app build/ios/unsigned/Payload/Runner.app
             cd build/ios/unsigned
-            # 去除可能存在的已签名内容 (_CodeSignature / CodeResources)
             rm -rf Payload/Runner.app/_CodeSignature \
                    Payload/Runner.app/Frameworks/*/Versions/A/_CodeSignature \
                    Payload/Runner.app/Frameworks/*.framework/_CodeSignature 2>/dev/null || true
@@ -479,56 +304,46 @@ PYEOF2
                "chenxi-music-unsigned-${GITHUB_REF_NAME:-snapshot}.ipa"
             cd -
           else
-            # xcodebuild 生成的 IPA 重命名为规范名
             cd build/ios/unsigned
             mv *.ipa "chenxi-music-unsigned-${GITHUB_REF_NAME:-snapshot}.ipa" 2>/dev/null || true
             cd -
           fi
           ls -lh build/ios/unsigned/*.ipa
 
-      - name: Upload diagnostics artifact (on failure / always)
+      - name: Upload diagnostics (always)
         if: always()
         working-directory: music_app
         continue-on-error: true
         run: |
           set +e
           mkdir -p /tmp/diag build/diag
-          # pod install 日志
-          for i in 1 2 3; do
+          for i in 1 2 3 fallback; do
             [ -f /tmp/pod_install_${i}.log ] && cp /tmp/pod_install_${i}.log /tmp/diag/pod_install_${i}.log
           done
-          # Flutter configs
           [ -f ios/Flutter/Generated.xcconfig ] && cp ios/Flutter/Generated.xcconfig /tmp/diag/Generated.xcconfig
           [ -f ios/Flutter/flutter_export_environment.sh ] && cp ios/Flutter/flutter_export_environment.sh /tmp/diag/flutter_export_environment.sh
           [ -f ios/Flutter/Debug.xcconfig ] && cp ios/Flutter/Debug.xcconfig /tmp/diag/Debug.xcconfig
           [ -f ios/Flutter/Release.xcconfig ] && cp ios/Flutter/Release.xcconfig /tmp/diag/Release.xcconfig
           [ -f ios/Flutter/AppFrameworkInfo.plist ] && cp ios/Flutter/AppFrameworkInfo.plist /tmp/diag/AppFrameworkInfo.plist
-          # Pods 相关
           [ -f ios/Podfile ] && cp ios/Podfile /tmp/diag/Podfile
           [ -f ios/Podfile.lock ] && cp ios/Podfile.lock /tmp/diag/Podfile.lock
-          # pbxproj 摘要
           if [ -f ios/Runner.xcodeproj/project.pbxproj ]; then
             grep -E "IPHONEOS_DEPLOYMENT_TARGET|DEVELOPMENT_TEAM|CODE_SIGN_IDENTITY|CODE_SIGN_STYLE|PRODUCT_BUNDLE_IDENTIFIER|PROVISIONING|SWIFT_VERSION" \
               ios/Runner.xcodeproj/project.pbxproj > /tmp/diag/pbxproj_signing.txt 2>/dev/null || true
           fi
-          # 文件目录
           (ls -la ios/Flutter; echo ---; ls -la ios/Runner; echo ---; ls -la ios/; echo ---; ls -la .dart_tool/ 2>/dev/null; echo ---; ls -la) > /tmp/diag/dirs.txt 2>&1
-          # 环境变量
           (env | grep -iE "flutter|sdk|xcode|path") > /tmp/diag/env_filtered.txt 2>&1
-          # pubspec 锁文件与 plugins-deps
           [ -f pubspec.lock ] && cp pubspec.lock /tmp/diag/pubspec.lock
           [ -f .dart_tool/package_config.json ] && cp .dart_tool/package_config.json /tmp/diag/package_config.json
           [ -f .flutter-plugins-dependencies ] && cp .flutter-plugins-dependencies /tmp/diag/.flutter-plugins-dependencies
           [ -f .flutter-plugins ] && cp .flutter-plugins /tmp/diag/.flutter-plugins
-          # Info.plist
           [ -f ios/Runner/Info.plist ] && cp ios/Runner/Info.plist /tmp/diag/Info.plist
           echo "diag dir listing:"
           ls -la /tmp/diag/
-          echo "packing diag.tar.gz"
           tar -czf build/diag/diag.tar.gz -C /tmp/diag .
           ls -lh build/diag/
 
-      - name: Upload diagnostics (always + no-files warn)
+      - name: Upload diagnostics artifact
         if: always()
         uses: actions/upload-artifact@v4
         continue-on-error: true
