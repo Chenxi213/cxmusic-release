@@ -60,13 +60,18 @@ class MusicSourceService {
 
     // 2. JSON 没解析到就走 JS 正则（落雪音源常是 JS 文件）
     if (name == null) {
-      final nameRe = RegExp(r"(?:sourceName|name)\s*[:=]\s*['\"]([^'\"]+)['\"]",
-          caseSensitive: false);
-      final verRe = RegExp(r"(?:version)\s*[:=]\s*['\"]?([0-9][^'\"\s,;]+)",
-          caseSensitive: false);
+      final nameRe = RegExp(
+        r"(?:sourceName|name)\s*[:=]\s*['\"]([^'\"]+)['\"]",
+        caseSensitive: false,
+      );
+      final verRe = RegExp(
+        r"(?:version)\s*[:=]\s*['\"]?([0-9][^'\"\s,;]+)",
+        caseSensitive: false,
+      );
       final platRe = RegExp(
-          r"(?:qq|kugou|netease|kuwo|migu|网易云|酷狗|酷我|咪咕)",
-          caseSensitive: false);
+        r"(?:qq|kugou|netease|kuwo|migu|网易云|酷狗|酷我|咪咕)",
+        caseSensitive: false,
+      );
 
       final nm = nameRe.firstMatch(body);
       if (nm != null) name = nm.group(1);

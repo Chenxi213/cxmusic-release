@@ -282,7 +282,6 @@ class _SearchPageState extends State<SearchPage> {
                     onPlay: () => _play(i),
                     onFavorite: () => _favorite(_results[i]),
                     onDownload: () => _download(_results[i]),
-                    onOpenPlaylistPicker: () {},
                   ),
                 ),
               ),
