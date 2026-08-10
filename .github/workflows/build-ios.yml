@@ -71,13 +71,43 @@ jobs:
 
           # ===== Step 2: flutter pub get =====
           echo "================= Step 2: flutter pub get ===================="
-          flutter pub get 2>&1 | tail -15
-          echo "pub get 后 ios/Flutter 目录:"
-          ls -la ios/Flutter/
+          flutter pub get 2>&1 | tail -20
+          echo "--- pub get 后 .dart_tool & root dotfiles ---"
+          ls -la .dart_tool/ | head -15 || true
+          echo "--- ios/Flutter 目录 ---"
+          ls -la ios/Flutter/ || true
+          echo "--- .flutter-plugins-dependencies & .flutter-plugins check ---"
+          ls -la .flutter-plugins* 2>/dev/null || echo "(根目录无 .flutter-plugins 系列文件)"
+          ls -la .dart_tool/flutter-plugins* 2>/dev/null || echo "(.dart_tool 下也没有)"
 
-          # ===== Step 3: precache iOS =====
+          # ===== Step 3: precache iOS 并把 Flutter.xcframework 手动放到 ios/Flutter (podhelper 需要) =====
           echo "================= Step 3: flutter precache --ios ===================="
           flutter precache --ios 2>&1 | tail -5
+          echo "Flutter engine artifacts:"
+          if [ -d "$FLUTTER_ROOT/bin/cache/artifacts/engine" ]; then
+            for d in ios ios-release ios-profile; do
+              echo "--- $FLUTTER_ROOT/bin/cache/artifacts/engine/$d ---"
+              ls "$FLUTTER_ROOT/bin/cache/artifacts/engine/$d" 2>/dev/null | head -10 || true
+            done
+          fi
+          # 手动把 Flutter.xcframework 放进 ios/Flutter (podhelper 会从这读, build 时也需要)
+          if [ ! -d "ios/Flutter/Flutter.xcframework" ]; then
+            SRC="$FLUTTER_ROOT/bin/cache/artifacts/engine/ios-release/Flutter.xcframework"
+            [ -d "$SRC" ] || SRC="$FLUTTER_ROOT/bin/cache/artifacts/engine/ios/Flutter.xcframework"
+            if [ -d "$SRC" ]; then
+              echo "copying Flutter.xcframework from $SRC -> ios/Flutter/"
+              cp -R "$SRC" ios/Flutter/Flutter.xcframework
+            else
+              echo "WARNING: Flutter.xcframework not found in cache"
+            fi
+          fi
+          # 再复制一份 App.framework 占位 (podhelper 可能需要)
+          if [ ! -d "ios/Flutter/App.framework" ]; then
+            mkdir -p ios/Flutter/App.framework
+            touch ios/Flutter/App.framework/keep
+          fi
+          echo "ios/Flutter after precache + copy:"
+          ls -la ios/Flutter/
 
           # ===== Step 4: 确保 Generated.xcconfig 含 FLUTTER_ROOT =====
           echo "================= Step 4: patch Generated.xcconfig ===================="
@@ -155,19 +185,50 @@ PYEOF
           echo "Podfile 前 20 行:"
           head -20 ios/Podfile
 
-          # ===== Step 6: 安装 CocoaPods 并 pod install =====
-          echo "================= Step 6: pod install ===================="
-          gem install cocoapods --no-document 2>/dev/null || echo "(gem 跳过, 已安装 cocoapods?)"
+          # ===== Step 6: 调整 pbxproj deployment target + 安装 CocoaPods 并 pod install =====
+          echo "================= Step 6: 安装 CocoaPods 并 pod install ===================="
+          # 6a. 先把 pbxproj 中所有 IPHONEOS_DEPLOYMENT_TARGET 改成 13.0 (避免 pod 时最低版本过低报错)
+          PBXPROJ=ios/Runner.xcodeproj/project.pbxproj
+          echo "--- pbxproj deployment targets before patch ---"
+          grep -E "IPHONEOS_DEPLOYMENT_TARGET" "$PBXPROJ" | head -10 || true
+          /usr/bin/perl -i -pe 's/(IPHONEOS_DEPLOYMENT_TARGET\s*=\s*)([\d.]+);/${1}13.0;/g' "$PBXPROJ" || true
+          echo "--- after patch ---"
+          grep -E "IPHONEOS_DEPLOYMENT_TARGET" "$PBXPROJ" | head -10 || true
+
+          gem install cocoapods --no-document 2>/dev/null || echo "(gem install skipped)"
           which pod
           pod --version
           cd ios
           rm -f Podfile.lock Manifest.lock
           pod deintegrate 2>&1 | tail -3 || true
-          echo "--- 开始 pod install ---"
-          # 第一次尝试: --repo-update, 失败 verbose, 再失败直接 pod install
-          pod install --repo-update 2>&1 | tail -20 \
-            || pod install --verbose 2>&1 | tail -50 \
-            || pod install 2>&1 | tail -30
+          echo "--- 开始 pod install (第 1 次: --repo-update) ---"
+          set +e
+          pod install --repo-update > /tmp/pod_install_1.log 2>&1
+          RC1=$?
+          set -e
+          if [ $RC1 -eq 0 ] && [ -d Pods ]; then
+            echo "(pod install 第 1 次成功)"
+            tail -10 /tmp/pod_install_1.log
+          else
+            echo "[第 1 次 pod install 失败 RC=$RC1] 最后 50 行:"
+            tail -50 /tmp/pod_install_1.log || true
+            echo "--- 开始 pod install --verbose (第 2 次) ---"
+            set +e
+            pod install --verbose > /tmp/pod_install_2.log 2>&1
+            RC2=$?
+            set -e
+            echo "[第 2 次 RC=$RC2] 最后 250 行:"
+            tail -250 /tmp/pod_install_2.log || true
+            if [ $RC2 -ne 0 ] || [ ! -d Pods ]; then
+              echo "--- 开始 pod install 第 3 次 (无额外参数) ---"
+              set +e
+              pod install > /tmp/pod_install_3.log 2>&1
+              RC3=$?
+              set -e
+              echo "[第 3 次 RC=$RC3] 最后 120 行:"
+              tail -120 /tmp/pod_install_3.log || true
+            fi
+          fi
           echo "pod install 完成, Pods/ 检查:"
           if [ ! -d Pods ]; then
             echo "ERROR: Pods/ 不存在! 列出当前目录:"
