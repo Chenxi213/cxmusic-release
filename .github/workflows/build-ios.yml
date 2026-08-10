@@ -38,6 +38,18 @@ jobs:
           flutter pub get
           flutter precache --ios
 
+      - name: Pod install (CocoaPods 解析 iOS 插件依赖)
+        working-directory: music_app/ios
+        run: |
+          gem install cocoapods --no-document 2>/dev/null || true
+          # flutter precache 后通常已带 Podfile, 重新生成 Manifest.lock 以免有缓存
+          rm -f Podfile.lock
+          pod install --repo-update || pod install
+          ls -la Podfile 2>/dev/null || true
+          ls -la Pods/ 2>/dev/null | head -5 || true
+          echo "Pods 目录:"
+          ls Pods/ 2>/dev/null | head -20 || true
+
       - name: Strip all signing settings from pbxproj & xcscheme
         working-directory: music_app
         run: |
