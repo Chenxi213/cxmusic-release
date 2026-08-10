@@ -30,69 +30,75 @@ jobs:
       - name: Generate iOS project scaffolding
         working-directory: music_app
         run: |
-          # flutter create 不会覆盖已存在的文件（lib/、pubspec.yaml、ios/Runner/Info.plist、ios/Podfile）
-          # 只补齐缺失的 Runner.xcworkspace / AppDelegate.swift / Main.storyboard / Assets.xcassets 等
-          flutter create . --platforms=ios --org com.chenxi --project-name music_app
+          flutter create . --platforms=ios --org com.chenxi --project-name music_app --no-pub
 
       - name: Flutter pub get
         working-directory: music_app
         run: flutter pub get
 
-      - name: Flutter build iOS (no-codesign)
+      - name: Strip Xcode signing requirements from project.pbxproj
         working-directory: music_app
         run: |
-          flutter build ios \
-            --release \
-            --no-codesign
+          set -e
+          PBXPROJ=ios/Runner.xcodeproj/project.pbxproj
+          # 移除 DEVELOPMENT_TEAM 行; 将 CODE_SIGN_STYLE 改为 Manual; 清空 CODE_SIGN_IDENTITY/ENTITLEMENTS; CODE_SIGNING_ALLOWED=NO
+          # 用 perl 多行替换更稳
+          /usr/bin/perl -i -pe '
+            s/DEVELOPMENT_TEAM\s*=\s*[^;]+;//g;
+            s/CODE_SIGN_STYLE\s*=\s*Automatic/CODE_SIGN_STYLE = Manual/g;
+            s/CODE_SIGN_IDENTITY\s*=\s*"[^"]*";/CODE_SIGN_IDENTITY = "";/g;
+            s/CODE_SIGN_IDENTITY\s*=\s*[^;"]+;/CODE_SIGN_IDENTITY = "";/g;
+            s/PROVISIONING_PROFILE_SPECIFIER\s*=\s*[^;]+;//g;
+            s/CODE_SIGN_ENTITLEMENTS\s*=\s*Runner\/Runner\.entitlements;//g;
+          ' "$PBXPROJ"
+          echo "== signing settings =="
+          grep -E "DEVELOPMENT_TEAM|CODE_SIGN|PROVISIONING" "$PBXPROJ" | head -20 || true
 
-      - name: Archive with xcodebuild
+      - name: Flutter assemble (copy Flutter framework into build dir)
         working-directory: music_app
         run: |
-          xcodebuild archive \
+          # 生成 Flutter.framework / App.framework 并放入 build/ios 目录
+          # 这一步不触发 Xcode, 所以不会被签名检查卡住
+          flutter assemble \
+            -v \
+            --output=build/ios \
+            release_ios_bundle_flutter_assets
+
+      - name: Build Runner.app with xcodebuild (no codesign)
+        working-directory: music_app
+        run: |
+          xcodebuild build \
             -workspace ios/Runner.xcworkspace \
             -scheme Runner \
             -configuration Release \
-            -archivePath build/ios/Runner.xcarchive \
-            -destination "generic/platform=iOS" \
+            -sdk iphoneos \
+            -derivedDataPath build/ios/derived \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            -quiet
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            ONLY_ACTIVE_ARCH=NO \
+            -quiet || {
+              echo "xcodebuild build 失败，打印详细错误（只显示 error 行）"
+              find build/ios/derived -name "*.xcactivitylog" 2>/dev/null | tail -1 | xargs cat 2>/dev/null | grep -i error | tail -40 || true
+              exit 1
+            }
+          APPDIR=$(find build/ios/derived/Build/Products -name "Runner.app" -type d 2>/dev/null | head -1)
+          echo "Runner.app path: $APPDIR"
+          ls -la "$APPDIR/"
+          mkdir -p build/ios/unsigned/Payload
+          cp -R "$APPDIR" build/ios/unsigned/Payload/Runner.app
 
-      - name: Create ExportOptions.plist
+      - name: Package unsigned IPA
         working-directory: music_app
         run: |
-          cat > ExportOptions.plist <<'EOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-            "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key><string>development</string>
-            <key>signingStyle</key><string>manual</string>
-            <key>teamID</key><string></string>
-            <key>uploadBitcode</key><false/>
-            <key>uploadSymbols</key><false/>
-          </dict>
-          </plist>
-          EOF
-
-      - name: Export unsigned IPA
-        working-directory: music_app
-        run: |
-          xcodebuild -exportArchive \
-            -archivePath build/ios/Runner.xcarchive \
-            -exportPath build/ios/unsigned \
-            -exportOptionsPlist ExportOptions.plist \
-            CODE_SIGNING_ALLOWED=NO \
-            -quiet
-
-      - name: Rename IPA with version
-        working-directory: music_app/build/ios/unsigned
-        run: |
+          cd build/ios/unsigned
           FILENAME="chenxi-music-unsigned-${GITHUB_REF_NAME:-snapshot}.ipa"
-          mv *.ipa "$FILENAME" 2>/dev/null || true
-          echo "File: $(ls -1 *.ipa | head -1)"
+          zip -r "$FILENAME" Payload
+          echo "IPA 文件名: $FILENAME"
+          ls -lh "$FILENAME"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
