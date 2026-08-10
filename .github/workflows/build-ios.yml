@@ -116,15 +116,29 @@ jobs:
           echo "after:"
           cat "$GEN"
 
-          echo "================= Step 5: 写 Podfile ===================="
-          if [ ! -f ios/Podfile ]; then
-            echo "Podfile 不存在, 用脚本写标准模板"
-            python3 "${GITHUB_WORKSPACE}/.github/scripts/write_default_podfile.py" "$PWD"
+          echo "================= Step 5: 写 Podfile + 判断插件依赖 ===================="
+          # 检查 plugins 文件是否存在 (Flutter 3.24 新机制可能需要 flutter build 才能生成)
+          HAS_PLUGINS=false
+          if [ -f .flutter-plugins-dependencies ] || [ -f .dart_tool/flutter-plugins-dependencies/.metadata ]; then
+            HAS_PLUGINS=true
+          fi
+          if [ -d .symlinks/plugins ] && [ "$(ls -A .symlinks/plugins 2>/dev/null)" != "" ]; then
+            HAS_PLUGINS=true
+          fi
+          echo "HAS_PLUGINS (Flutter plugins metadata available) = $HAS_PLUGINS"
+          if [ "$HAS_PLUGINS" = "false" ]; then
+            echo "Flutter plugins metadata 缺失, 直接走 fallback Podfile 生成 (从 package_config.json 扫描插件)"
+            python3 "${GITHUB_WORKSPACE}/.github/scripts/write_fallback_podfile.py" "$PWD"
+          else
+            if [ ! -f ios/Podfile ]; then
+              echo "Podfile 不存在, 用脚本写标准模板"
+              python3 "${GITHUB_WORKSPACE}/.github/scripts/write_default_podfile.py" "$PWD"
+            fi
           fi
           echo "Podfile 存在性检查:"
           ls -la ios/Podfile
-          echo "Podfile 前 20 行:"
-          head -20 ios/Podfile
+          echo "Podfile 前 50 行:"
+          head -50 ios/Podfile
 
           echo "================= Step 6: patch pbxproj deployment target + pod install ===================="
           PBXPROJ=ios/Runner.xcodeproj/project.pbxproj
@@ -194,6 +208,23 @@ jobs:
             fi
           fi
           cd ..
+          # 修复 CocoaPods warning: Debug.xcconfig / Release.xcconfig 需要 #include Pods-Runner 的配置文件
+          echo "--- patch Flutter/Debug.xcconfig & Release.xcconfig to #include Pods xcconfigs ---"
+          if [ ! -f ios/Flutter/Debug.xcconfig ] || ! grep -q "Pods-Runner" ios/Flutter/Debug.xcconfig 2>/dev/null; then
+            printf '%s\n%s\n' \
+              '#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"' \
+              '#include "Generated.xcconfig"' \
+              > ios/Flutter/Debug.xcconfig
+          fi
+          if [ ! -f ios/Flutter/Release.xcconfig ] || ! grep -q "Pods-Runner" ios/Flutter/Release.xcconfig 2>/dev/null; then
+            printf '%s\n%s\n' \
+              '#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"' \
+              '#include "Generated.xcconfig"' \
+              > ios/Flutter/Release.xcconfig
+          fi
+          cat ios/Flutter/Debug.xcconfig
+          echo "---"
+          cat ios/Flutter/Release.xcconfig
           echo "================= iOS scaffold & pods setup 完成 ✓ ===================="
 
       - name: Strip all signing settings from pbxproj
