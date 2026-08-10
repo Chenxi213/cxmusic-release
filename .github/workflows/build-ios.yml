@@ -27,26 +27,42 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Generate iOS project scaffolding
+      - name: Generate iOS config & run pub get
         working-directory: music_app
         run: |
-          flutter create . --platforms=ios --org com.chenxi --project-name music_app --no-pub
-
-      - name: Flutter pub get + precache iOS artifacts
-        working-directory: music_app
-        run: |
+          # 1) 确保 ios platform 已启用
+          flutter config --enable-ios
+          # 2) 如果没有 ios/ 目录则 create 一下; 已有就不动 (避免覆盖)
+          if [ ! -d ios ]; then
+            flutter create . --platforms=ios --org com.chenxi --project-name music_app --no-pub
+          fi
+          # 3) 先清掉 Generated.xcconfig, 让 flutter pub get / build --config-only 重新生成
+          rm -f ios/Flutter/Generated.xcconfig ios/Flutter/flutter_export_environment.sh
+          # 4) pub get + precache
           flutter pub get
           flutter precache --ios
+          # 5) 关键: --config-only 只生成配置, 不会触发签名校验, 但会生成 Generated.xcconfig 与必要的 Flutter framework
+          flutter build ios --release --config-only --no-tree-shake-icons || true
+          # 确认 Generated.xcconfig 已经有 FLUTTER_ROOT
+          if grep -q "^FLUTTER_ROOT" ios/Flutter/Generated.xcconfig 2>/dev/null; then
+            echo "Generated.xcconfig 含 FLUTTER_ROOT ✓"
+            grep "^FLUTTER_ROOT" ios/Flutter/Generated.xcconfig
+          else
+            echo "Generated.xcconfig 缺少 FLUTTER_ROOT, 手动补充"
+            cat > ios/Flutter/Generated.xcconfig <<EOF
+FLUTTER_ROOT=$FLUTTER_ROOT
+FLUTTER_BUILD_DIR=build
+SYMROOT=\${SOURCE_ROOT}/../build/ios
+EOF
+            grep "FLUTTER_ROOT" ios/Flutter/Generated.xcconfig
+          fi
 
       - name: Pod install (CocoaPods 解析 iOS 插件依赖)
         working-directory: music_app/ios
         run: |
           gem install cocoapods --no-document 2>/dev/null || true
-          # flutter precache 后通常已带 Podfile, 重新生成 Manifest.lock 以免有缓存
           rm -f Podfile.lock
           pod install --repo-update || pod install
-          ls -la Podfile 2>/dev/null || true
-          ls -la Pods/ 2>/dev/null | head -5 || true
           echo "Pods 目录:"
           ls Pods/ 2>/dev/null | head -20 || true
 
