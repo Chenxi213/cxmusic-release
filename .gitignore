@@ -32,3 +32,6 @@ ios/Runner/GeneratedPluginRegistrant.*
 *.swp
 *.swo
 .DS_Store
+
+# ====== Local build outputs (CI 下载下来的 IPA 等产物) ======
+build-output/
